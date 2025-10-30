@@ -27,19 +27,36 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Load Hugging Face model for food classification
+# Global variables for model
+processor = None
+model = None
+device = None
 MODEL_NAME = "nateraw/food"
-print("Loading AI model... This may take a few minutes on first run.")
 
-# If you have a Hugging Face token, use it (optional for public models)
-if HF_TOKEN:
-    processor = AutoImageProcessor.from_pretrained(MODEL_NAME, token=HF_TOKEN)
-    model = AutoModelForImageClassification.from_pretrained(MODEL_NAME, token=HF_TOKEN)
-else:
-    processor = AutoImageProcessor.from_pretrained(MODEL_NAME)
-    model = AutoModelForImageClassification.from_pretrained(MODEL_NAME)
 
-print("Model loaded successfully!")
+def load_model():
+    global processor, model, device
+    if model is None:
+        print("Loading AI model... This may take a few minutes on first run.")
+
+        # Set device
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        print(f"Using device: {device}")
+
+        # If you have a Hugging Face token, use it (optional for public models)
+        if HF_TOKEN:
+            processor = AutoImageProcessor.from_pretrained(MODEL_NAME, token=HF_TOKEN)
+            model = AutoModelForImageClassification.from_pretrained(
+                MODEL_NAME, token=HF_TOKEN
+            )
+        else:
+            processor = AutoImageProcessor.from_pretrained(MODEL_NAME)
+            model = AutoModelForImageClassification.from_pretrained(MODEL_NAME)
+
+        # Move model to device
+        model.to(device)
+        print("Model loaded successfully!")
+
 
 # Open Food Facts API base URL
 OPENFOODFACTS_API = "https://world.openfoodfacts.org/cgi/search.pl"
@@ -50,7 +67,14 @@ def classify_food_image(image: Image.Image) -> Dict[str, Any]:
     Classify food image using Hugging Face model.
     Returns the top prediction with confidence score.
     """
+    # Load model if not loaded
+    if model is None:
+        load_model()
+
     inputs = processor(images=image, return_tensors="pt")
+
+    # Move inputs to device
+    inputs = {k: v.to(device) for k, v in inputs.items()}
 
     with torch.no_grad():
         outputs = model(**inputs)
@@ -83,7 +107,7 @@ def get_nutrition_info(food_name: str) -> Dict[str, Any]:
     }
 
     try:
-        response = requests.get(OPENFOODFACTS_API, params=params, timeout=10)
+        response = requests.get(OPENFOODFACTS_API, params=params, timeout=30)
         response.raise_for_status()
         data = response.json()
 
@@ -184,6 +208,10 @@ async def analyze_food(file: UploadFile = File(...)):
         return response
 
     except Exception as e:
+        print(f"Error processing image: {str(e)}")
+        import traceback
+
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Error processing image: {str(e)}")
 
 
